@@ -69,7 +69,7 @@ resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
   name: 'current'
   properties: {
     platform: { enabled: true }
-    globalValidation: { unauthenticatedClientAction: 'RedirectToLoginPage', redirectToProvider: 'azureactivedirectory', excludedPaths: ['/health'] }
+    globalValidation: { unauthenticatedClientAction: 'RedirectToLoginPage', redirectToProvider: 'aad', excludedPaths: ['/health'] }
     httpSettings: { requireHttps: true, forwardProxy: { convention: 'Standard' } }
     identityProviders: {
       azureActiveDirectory: {
@@ -143,3 +143,4 @@ resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2024-02-01' = {
 }
 output dnsTarget string = endpoint.properties.hostName
 output validationToken string = domain.properties.validationProperties.validationToken
+
