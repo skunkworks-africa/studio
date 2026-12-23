@@ -1,6 +1,6 @@
 # Studio deployment
 
-Build the Dockerfile and publish its image to a registry accessible by the Container App. Supply its immutable image reference as `image`. The supplied template expects anonymous pull access to the image. For a private registry configure managed identity image pull before rollout.
+Build the Dockerfile in the private Azure Container Registry in the Studio resource group. Supply registryName and the immutable image digest. The template grants a dedicated user-assigned identity AcrPull on this registry.
 
 Deploy `infra/environment.bicep` in the Studio resource group with a dedicated, delegated subnet that can reach the model services. Deploy `infra/main.bicep` in the same group using the environment ID. Verify Front Door Private Link regional availability before provisioning. The template creates a billable Premium profile.
 

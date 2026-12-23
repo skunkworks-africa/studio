@@ -3,6 +3,21 @@ param location string = resourceGroup().location
 param environmentId string
 @description('Pullable published Studio image including digest.')
 param image string
+param registryName string
+resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
+resource pullIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'studio-image-pull'
+  location: location
+}
+resource pullGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: registry
+  name: guid(registry.id, pullIdentity.id, 'pull')
+  properties: {
+    principalId: pullIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+  }
+}
 param vmSubscription string
 param vmResourceGroup string
 param vmName string = 'swd-win-san-01'
@@ -22,11 +37,13 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' existing = {
 resource app 'Microsoft.App/containerApps@2024-03-01' = {
   name: 'studio'
   location: location
-  identity: { type: 'SystemAssigned' }
+  dependsOn: [pullGrant]
+  identity: { type: 'SystemAssigned, UserAssigned', userAssignedIdentities: { '${pullIdentity.id}': {} } }
   properties: {
     managedEnvironmentId: environmentId
     configuration: {
       ingress: { external: true, targetPort: 8080, allowInsecure: false }
+      registries: [{ server: registry.properties.loginServer, identity: pullIdentity.id }]
       secrets: [{ name: 'entra-secret', value: clientSecret }]
     }
     template: {
