@@ -1,9 +1,59 @@
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
+import { timingSafeEqual } from 'node:crypto'
 
 const env = process.env
 const page = readFileSync(new URL('./index.html', import.meta.url))
 const routes = new Set(['/api/vm', '/api/chat', '/api/vision'])
+const videoPath = /^\/gateway\/(health|jobs(?:\/[0-9a-f-]{36}(?:\/video)?)?)$/
+
+function validVideoToken(value) {
+  const expected = Buffer.from(env.VIDEO_GATEWAY_TOKEN || '', 'utf8')
+  const received = Buffer.from((value || '').replace(/^Bearer /, ''), 'utf8')
+  return expected.length > 0 && expected.length === received.length && timingSafeEqual(expected, received)
+}
+
+async function videoGateway(req, res) {
+  const matched = videoPath.exec(req.url || '')
+  if (!matched || !validVideoToken(req.headers.authorization)) return replyJson(res, 401, {error: 'Unauthorized'})
+  const allowed = (matched[1] === 'jobs' && req.method === 'POST') || (matched[1] !== 'jobs' && req.method === 'GET')
+  if (!allowed) return replyJson(res, 405, {})
+  try {
+    const origin = new URL(env.VIDEO_GATEWAY_URL)
+    if (origin.protocol !== 'http:' || origin.pathname !== '/' || origin.search || origin.hash) throw Error('configuration')
+    const headers = {Authorization: 'Bearer ' + env.VIDEO_GATEWAY_TOKEN, 'X-Video-User': req.headers['x-video-user'] || ''}
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type']
+    const upstream = await fetch(new URL(matched[1], origin), {
+      method: req.method,
+      headers,
+      body: req.method === 'POST' ? await readBody(req, 8 * 1024 * 1024) : undefined,
+      signal: AbortSignal.timeout(90000)
+    })
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') || 'application/json',
+      'Cache-Control': 'no-store'
+    })
+    if (!upstream.body) return res.end()
+    for await (const chunk of upstream.body) res.write(chunk)
+    res.end()
+  } catch { replyJson(res, 502, {error: 'Video engine unavailable'}) }
+}
+
+async function readBody(stream, limit) {
+  let size = 0
+  const chunks = []
+  for await (const chunk of stream) {
+    size += chunk.length
+    if (size > limit) throw Error('size')
+    chunks.push(Buffer.from(chunk))
+  }
+  return Buffer.concat(chunks)
+}
+
+function replyJson(res, status, value) {
+  res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
+  res.end(JSON.stringify(value))
+}
 async function json(url, options = {}, limit = 1024 * 1024) {
   const res = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(90000) })
   if (!res.ok) throw Error('upstream')
@@ -29,11 +79,9 @@ async function vmStatus() {
   return {statuses: view.statuses.map(({code, displayStatus}) => ({code, displayStatus}))}
 }
 http.createServer(async (req, res) => {
-  const reply = (status, value) => {
-    res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
-    res.end(JSON.stringify(value))
-  }
+  const reply = (status, value) => replyJson(res, status, value)
   if (req.url === '/health' && req.method === 'GET') return reply(200, {status:'ok'})
+  if ((req.url || '').startsWith('/gateway/')) return videoGateway(req, res)
   // Container Apps authentication verifies the session and injects the principal header.
   let principal
   try { principal = JSON.parse(Buffer.from(req.headers['x-ms-client-principal'], 'base64')) } catch {}

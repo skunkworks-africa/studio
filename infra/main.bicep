@@ -28,6 +28,10 @@ param llmOrigin string
 param visionOrigin string
 param llmModel string
 param visionModel string
+@description('Private VM gateway origin, reachable only from the Studio managed environment.')
+param videoGatewayOrigin string
+@secure()
+param videoGatewayToken string
 param hostname string = 'studio.skunkworks.africa'
 var profileName = 'studio-${uniqueString(resourceGroup().id)}'
 resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' existing = {
@@ -44,7 +48,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
     configuration: {
       ingress: { external: true, targetPort: 8080, allowInsecure: false }
       registries: [{ server: registry.properties.loginServer, identity: pullIdentity.id }]
-      secrets: [{ name: 'entra-secret', value: clientSecret }]
+      secrets: [
+        { name: 'entra-secret', value: clientSecret }
+        { name: 'video-gateway-token', value: videoGatewayToken }
+      ]
     }
     template: {
       scale: { minReplicas: 0, maxReplicas: 2 }
@@ -59,6 +66,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           { name: 'VISION_ORIGIN', value: visionOrigin }
           { name: 'LLM_MODEL', value: llmModel }
           { name: 'VISION_MODEL', value: visionModel }
+          { name: 'VIDEO_GATEWAY_URL', value: videoGatewayOrigin }
+          { name: 'VIDEO_GATEWAY_TOKEN', secretRef: 'video-gateway-token' }
         ]
       }]
     }
@@ -69,7 +78,7 @@ resource auth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = {
   name: 'current'
   properties: {
     platform: { enabled: true }
-    globalValidation: { unauthenticatedClientAction: 'RedirectToLoginPage', redirectToProvider: 'aad', excludedPaths: ['/health'] }
+    globalValidation: { unauthenticatedClientAction: 'RedirectToLoginPage', redirectToProvider: 'aad', excludedPaths: ['/health', '/gateway/*'] }
     httpSettings: { requireHttps: true, forwardProxy: { convention: 'Standard' } }
     identityProviders: {
       azureActiveDirectory: {
