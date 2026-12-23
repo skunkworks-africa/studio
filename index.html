@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skunkworks Studio</title>
+<style>body{font:1rem system-ui;margin:2rem auto;padding:0 1rem;max-width:42rem}label,textarea,button,input{display:block;margin:1rem 0}textarea{width:98%}pre{white-space:pre-wrap}</style>
+<h1>Skunkworks Studio</h1><button id="vm">Check VM status</button>
+<form><label>Prompt<textarea required maxlength="8192" rows="4"></textarea></label><label>Image for vision analysis (optional)<input type="file" accept="image/*"></label><button>Run model</button></form><pre role="status"></pre>
+<script>
+const output=document.querySelector('pre')
+async function run(path,options){output.textContent='Working…';try{const r=await fetch(path,options);const data=await r.json();output.textContent=data.response||data.error||JSON.stringify(data,null,2)}catch{output.textContent='Request failed'}}
+document.querySelector('#vm').onclick=()=>run('/api/vm')
+document.querySelector('form').onsubmit=async e=>{e.preventDefault();const file=document.querySelector('input').files[0];const body={prompt:document.querySelector('textarea').value};if(file){if(file.size>4*1024*1024){output.textContent='Choose an image under 4 MiB';return}const reader=new FileReader();body.image=await new Promise(resolve=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file)})}await run(file?'/api/vision':'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+</script></html>
