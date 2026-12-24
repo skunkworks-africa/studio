@@ -11,7 +11,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-ORIGIN = os.environ.get('STUDIO_TEST_ORIGIN', 'https://studio.skunkworks.africa/gateway').rstrip('/')
+CONFIG = json.loads((pathlib.Path(__file__).resolve().parent/'config.json').read_text())
+ORIGIN = os.environ.get('STUDIO_TEST_ORIGIN', CONFIG['proxy_origin']).rstrip('/')
 TOKEN = os.environ['VIDEO_GATEWAY_TOKEN'].strip()
 OWNER = 'ci-gpu-' + os.environ.get('GITHUB_RUN_ID', str(uuid.uuid4()))
 OUT = pathlib.Path('test-results')

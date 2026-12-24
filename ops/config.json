@@ -19,6 +19,6 @@
   "proxy_rg": "rg-skunkworks-studio-prod",
   "proxy": "studio",
   "registry": "skwstudioprodza",
-  "proxy_origin": "https://studio.skunkworks.africa/gateway",
+  "proxy_origin": "https://studio-26xvt76frtzda-cgefcedsf2gxfpg9.z01.azurefd.net/gateway",
   "comfy_commit": "25c0ed2844592eb4cf4a49513dd3822c0d4991e5"
 }

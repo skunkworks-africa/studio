@@ -165,7 +165,7 @@ def run_command(script, timeout=1800):
 
 def install():
     az('vm','extension','set','-g',RG,'--vm-name',VM,'--publisher','Microsoft.HpcCompute',
-       '--name','NvidiaGpuDriverLinux','--version','1.9',timeout=1800)
+       '--name','NvidiaGpuDriverLinux','--version','1.8',timeout=1800)
     # Public repository content is pinned to this exact workflow commit. No credentials in the script.
     commit = os.environ['GITHUB_SHA']
     if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):

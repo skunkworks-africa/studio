@@ -45,6 +45,9 @@ jobs:
           sudo apt-get install -y ffmpeg
           if [ "${{ inputs.preflight }}" = "true" ]; then python3 ops/controller.py --preflight; fi
           python3 ops/controller.py
+      - name: Deallocate on failure or cancellation
+        if: failure() || cancelled()
+        run: python3 ops/emergency_stop.py
       - name: Publish deployment status
         if: always()
         env:
