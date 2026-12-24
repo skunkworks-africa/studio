@@ -19,11 +19,16 @@ RESOLUTIONS=(500,1000,2000);DURATIONS=(3,15,30,60);FPS_CHOICES=(4,8,12,16,24)
 LOCK=threading.Lock()
 CLASSES=["UNETLoader","CLIPLoader","VAELoader","CLIPTextEncode","ModelSamplingSD3","KSampler","Wan22ImageToVideoLatent","VAEDecode","LoadImage","CreateVideo","SaveVideo"]
 MAX_IMAGE=8*1024*1024
+from contextlib import contextmanager
+@contextmanager
 def db():
     c=sqlite3.connect(DB,timeout=15)
     c.row_factory=sqlite3.Row
     c.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, created REAL NOT NULL)")
-    return c
+    c.execute("CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,status TEXT NOT NULL)")
+    try:
+        with c:yield c
+    finally:c.close()
 def comfy(path, data=None, content_type="application/json", timeout=20):
     req=urllib.request.Request(COMFY+path,data=data,headers={"Content-Type":content_type} if data is not None else {})
     return urllib.request.urlopen(req,timeout=timeout)
@@ -127,6 +132,10 @@ def job_state(id,row):
     q=cj("/queue");queue_running=q.get("queue_running",[]);queue_pending=q.get("queue_pending",[])
     h=cj("/history/"+id).get(id)
     base={"id":id,"elapsed_seconds":max(0,round(time.time()-row["created"]))}
+    with db() as c:control=c.execute("SELECT status FROM controls WHERE id=?",(id,)).fetchone()
+    if control and not (h and h.get("status",{}).get("completed") and h.get("status",{}).get("status_str")=="success"):
+        active=any(len(x)>1 and x[1]==id for x in queue_running+queue_pending)
+        return {**base,"status":("pausing" if control[0]=="paused" else "stopping") if active else control[0]},None
     if h:
         status=h.get("status",{})
         if status.get("status_str")=="error":return {**base,"status":"failed","message":"ComfyUI reported an execution error. Inspect VM logs."},None
@@ -145,6 +154,23 @@ def job_state(id,row):
     if any(len(x)>1 and x[1]==id for x in queue_running):return {**base,"status":"running"},None
     if any(len(x)>1 and x[1]==id for x in queue_pending):return {**base,"status":"queued"},None
     return {**base,"status":"unknown","message":"Job not found in the current engine queue or history."},None
+def control_job(id,owner,action):
+    if action not in ("pause","stop"):return 404,{}
+    with LOCK,db() as c:
+        row=c.execute("SELECT * FROM jobs WHERE id=? AND owner=?",(id,owner)).fetchone()
+        if not row:return 404,{}
+        state,_=job_state(id,row)
+        kind=state["status"]
+        if kind=="queued":
+            with comfy("/queue",json.dumps({"delete":[id]}).encode()):pass
+            kind=job_state(id,row)[0]["status"]
+        if kind=="running":
+            with comfy("/interrupt",json.dumps({"prompt_id":id}).encode()):pass
+        elif not (kind=="unknown" and state["status"]=="queued") and not (kind=="paused" and action=="stop"):
+            return 409,{}
+        c.execute("INSERT OR REPLACE INTO controls VALUES(?,?)",(id,"paused" if action=="pause" else "stopped"))
+    return 200,job_state(id,row)[0]
+
 def valid_image(content,mime):
     return 0<len(content)<=MAX_IMAGE and ((mime=="image/png" and content.startswith(b"\x89PNG\r\n\x1a\n")) or (mime=="image/jpeg" and content.startswith(b"\xff\xd8\xff")))
 class Handler(BaseHTTPRequestHandler):
@@ -180,6 +206,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         owner=self.authorize()
         if not owner:return
+        if self.path.startswith("/jobs/"):
+            try:
+                _,_,raw,action=self.path.split("/")
+                code,result=control_job(str(uuid.UUID(raw)),owner,action)
+                return self.reply(code,result)
+            except ValueError:return self.reply(400,{})
+            except (OSError,sqlite3.Error):return self.reply(503,{})
         if self.path=="/chat":
             try:
                 size=int(self.headers.get("Content-Length","0"))

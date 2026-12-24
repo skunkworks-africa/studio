@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 const env = process.env
 const page = readFileSync(new URL('./index.html', import.meta.url))
 const routes = new Set(['/api/vm', '/api/chat', '/api/vision'])
-const videoPath = /^\/gateway\/(health|chat(?:\/health)?|jobs(?:\/[0-9a-f-]{36}(?:\/(?:video|image))?)?)$/
+const videoPath = /^\/gateway\/(health|chat(?:\/health)?|jobs(?:\/[0-9a-f-]{36}(?:\/(?:video|image|pause|stop))?)?)$/
 
 function validVideoToken(value) {
   const expected = Buffer.from(env.VIDEO_GATEWAY_TOKEN || '', 'utf8')
@@ -16,7 +16,7 @@ function validVideoToken(value) {
 async function videoGateway(req, res) {
   const matched = videoPath.exec(req.url || '')
   if (!matched || !validVideoToken(req.headers.authorization)) return replyJson(res, 401, {error: 'Unauthorized'})
-  const submission = ['jobs', 'chat'].includes(matched[1])
+  const submission = ['jobs', 'chat'].includes(matched[1]) || /\/(pause|stop)$/.test(matched[1])
   const allowed = submission ? req.method === 'POST' : req.method === 'GET'
   if (!allowed) return replyJson(res, 405, {})
   try {

@@ -29,6 +29,9 @@ test('GPU cutover, CPU history, Ollama isolation and no duplicate POST retry', a
   assert.equal((await (await fetch(root+'/chat',{method:'POST',headers,body:'{}'})).json()).engine,'cpu')
   assert.equal((await (await fetch(root+'/jobs/11111111-1111-1111-1111-111111111111',{headers})).json()).engine,'cpu')
   assert.equal((await (await fetch(root+'/jobs',{method:'POST',headers,body:'{}'})).json()).engine,'gpu')
+  assert.equal((await (await fetch(root+'/jobs/22222222-2222-2222-2222-222222222222/pause',{method:'POST',headers})).json()).engine,'gpu')
+  assert.equal((await (await fetch(root+'/jobs/11111111-1111-1111-1111-111111111111/stop',{method:'POST',headers})).json()).engine,'cpu')
+  assert.equal((await fetch(root+'/jobs/22222222-2222-2222-2222-222222222222/pause',{headers})).status,405)
   rejectPost=true
   const before=calls.filter(c=>c[0]==='cpu'&&c[1]==='POST'&&c[2]==='/jobs').length
   assert.equal((await fetch(root+'/jobs',{method:'POST',headers,body:'{}'})).status,502)
