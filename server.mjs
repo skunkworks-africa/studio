@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 const env = process.env
 const page = readFileSync(new URL('./index.html', import.meta.url))
 const routes = new Set(['/api/vm', '/api/chat', '/api/vision'])
-const videoPath = /^\/gateway\/(health|jobs(?:\/[0-9a-f-]{36}(?:\/video)?)?)$/
+const videoPath = /^\/gateway\/(health|chat(?:\/health)?|jobs(?:\/[0-9a-f-]{36}(?:\/(?:video|image))?)?)$/
 
 function validVideoToken(value) {
   const expected = Buffer.from(env.VIDEO_GATEWAY_TOKEN || '', 'utf8')
@@ -16,7 +16,8 @@ function validVideoToken(value) {
 async function videoGateway(req, res) {
   const matched = videoPath.exec(req.url || '')
   if (!matched || !validVideoToken(req.headers.authorization)) return replyJson(res, 401, {error: 'Unauthorized'})
-  const allowed = (matched[1] === 'jobs' && req.method === 'POST') || (matched[1] !== 'jobs' && req.method === 'GET')
+  const submission = ['jobs', 'chat'].includes(matched[1])
+  const allowed = submission ? req.method === 'POST' : req.method === 'GET'
   if (!allowed) return replyJson(res, 405, {})
   try {
     const origin = new URL(env.VIDEO_GATEWAY_URL)
@@ -26,12 +27,14 @@ async function videoGateway(req, res) {
     const upstream = await fetch(new URL(matched[1], origin), {
       method: req.method,
       headers,
-      body: req.method === 'POST' ? await readBody(req, 8 * 1024 * 1024) : undefined,
+      body: req.method === 'POST' ? await readBody(req, matched[1] === 'chat' ? 24000 : 8 * 1024 * 1024 + 65536) : undefined,
+      redirect: 'error',
       signal: AbortSignal.timeout(90000)
     })
     res.writeHead(upstream.status, {
       'Content-Type': upstream.headers.get('content-type') || 'application/json',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      ...(upstream.headers.get('content-length') ? {'Content-Length': upstream.headers.get('content-length')} : {})
     })
     if (!upstream.body) return res.end()
     for await (const chunk of upstream.body) res.write(chunk)
