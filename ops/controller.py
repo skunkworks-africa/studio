@@ -273,6 +273,7 @@ def main():
     if '--preflight' in sys.argv:
         if len(os.environ['VIDEO_GATEWAY_TOKEN']) < 32:
             raise RuntimeError('Gateway credential missing')
+        verify_runtime_ci()
         budget_alert()
         spend = actual_cost()
         az('containerapp','show','-g',C['proxy_rg'],'-n',C['proxy'])
