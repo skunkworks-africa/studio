@@ -1,8 +1,13 @@
-name: AiStudio GPU readiness
+name: AiStudio GPU deployment and runtime control
 on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+    inputs:
+      preflight:
+        description: Verify Azure permissions, live prices, budget API and Skunky before deployment
+        type: boolean
+        default: false
 permissions:
   contents: read
   id-token: write
@@ -13,9 +18,13 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+      - name: Test budget and proxy controls
+        run: |
+          python3 -m unittest discover -s ops/tests -v
+          node --test proxy/test/*.test.mjs
       - uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -27,10 +36,28 @@ jobs:
           GH_REPO: ${{ github.repository }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: python3 ops/gpu_readiness.py
+      - name: Provision, connect and verify when quota is available
+        env:
+          VIDEO_GATEWAY_TOKEN: ${{ secrets.VIDEO_GATEWAY_TOKEN }}
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          if [ "${{ inputs.preflight }}" = "true" ]; then python3 ops/controller.py --preflight; fi
+          python3 ops/controller.py
+      - name: Publish deployment status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 ops/publish_status.py
       - name: Retain readiness evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gpu-readiness
-          path: gpu-readiness.json
+          path: |
+            gpu-readiness.json
+            deployment-result.json
+            test-results/
           retention-days: 30

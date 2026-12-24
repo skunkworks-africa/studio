@@ -1,4 +1,4 @@
-"""Cloud-side quota monitoring. Read-only Azure identity; no spending authority."""
+"""Cloud-side quota checks; provisioning is independently guarded by controller.py."""
 import datetime
 import json
 import os
@@ -61,7 +61,7 @@ def main():
     except Exception as error:
         report['errors'].append(f'support status: {type(error).__name__}')
     report['ready'] = any(r['ready'] for r in report['regions']) and not report['errors']
-    report['deployment_status'] = 'not deployed; budget-enforced rollout and live tests still required'
+    report['deployment_status'] = 'controller runs after this check; inspect deployment results'
     Path('gpu-readiness.json').write_text(json.dumps(report, indent=2))
     lines = ['## AiStudio GPU readiness', '',
              f"Last checked: {report['checked_at']}",
@@ -72,10 +72,10 @@ def main():
         lines.append(f"| {row['region']} | {row['family_available_vcpus']} | "
                      f"{row['regional_available_vcpus']} | {row['ready']} |")
     lines += ['', 'Budget ceiling: R5,000/month for incremental GPU infrastructure.',
-              'This monitor cannot create resources or change production.',
+              'The controller can provision one private T4 worker after quota, eligibility and budget checks.',
               'Quota readiness is not a successful deployment or verified model output.']
     if report['ready']:
-        lines += ['', '**QUOTA READY: deployment is still pending.**',
+        lines += ['', '**QUOTA READY: automated deployment follows.**',
                   'Verify current pricing, enforce runtime/deallocation limits, provision a separate Linux worker,',
                   'then verify actual text-to-image, image-to-image, text-to-video and image-to-video outputs through AiStudio.']
     if report['errors']:
