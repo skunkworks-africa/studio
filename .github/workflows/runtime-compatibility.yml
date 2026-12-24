@@ -1,0 +1,28 @@
+name: Validate ComfyUI deployment runtime
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned deployment runtime on a disposable runner
+        run: |
+          git clone --filter=blob:none https://github.com/Comfy-Org/ComfyUI.git "$RUNNER_TEMP/ComfyUI"
+          git -C "$RUNNER_TEMP/ComfyUI" checkout 25c0ed2844592eb4cf4a49513dd3822c0d4991e5
+          python3 -m venv "$RUNNER_TEMP/comfy-venv"
+          "$RUNNER_TEMP/comfy-venv/bin/pip" install --no-cache-dir torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+          "$RUNNER_TEMP/comfy-venv/bin/pip" install --no-cache-dir -r "$RUNNER_TEMP/ComfyUI/requirements.txt"
+      - name: Verify gateway node contracts without GPU allocation
+        run: |
+          "$RUNNER_TEMP/comfy-venv/bin/python" "$RUNNER_TEMP/ComfyUI/main.py" --cpu --listen 127.0.0.1 --port 8188 --disable-all-custom-nodes --disable-auto-launch >comfy-runtime.log 2>&1 &
+          python3 ops/check_node_contracts.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comfy-runtime-check
+          path: comfy-runtime.log
+          retention-days: 7

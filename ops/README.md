@@ -8,7 +8,7 @@ GitHub Actions checks West Europe and East US hourly, using Azure OIDC rather th
 - R1,800 reserved for the fixed 256 GiB Standard SSD, outbound IP, capped network transfer, Key Vault and other overhead.
 - Current Linux pay-as-you-go ZAR pricing checked before every allocation, with a 30% price/tax margin. No reservations or Spot assumptions.
 - Runtime and monetary reservations written to Azure resource-group tags **before** starting compute. Failed starts still consume their reservation.
-- Maximum 180 reserved hours per UTC month; six-hour leases; one start per day. Recurring starts occur between 08:00 and 14:00 UTC. Initial deployment may start outside that window.
+- Maximum 180 reserved hours per UTC month **and rolling 31 days**, so the subscription's 20th–19th billing period cannot gain a second allowance at a calendar reset; six-hour leases; one start per day. Recurring starts occur between 08:00 and 14:00 UTC. Initial deployment may start outside that window.
 - A minute-by-minute guest timer uses its managed identity to **deallocate** the VM when its lease expires. GitHub independently checks expiry. OS shutdown alone is not used as a billing stop.
 - New GPU work drains during the last 20 minutes of its lease. The public proxy falls back to the CPU host when the GPU is unavailable and keeps Skunky on its existing Ollama host.
 - Actual cost queries fail closed; R4,000 recorded spend stops compute. Missing prices, malformed ledgers, unknown resources, failed setup and failed tests also stop deployment.

@@ -28,6 +28,12 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaises(ValueError):reserve(C,{'budgetMonth':'2026-12','reservedHours':'-1'},12,self.now)
     def test_new_month_resets_old_runtime(self):
         self.assertEqual(float(reserve(C,{'budgetMonth':'2026-11','reservedHours':'180'},12,self.now)['reservedHours']),6)
+    def test_calendar_reset_does_not_reset_rolling_limit(self):
+        tags={'budgetMonth':'2026-11','reservedHours':'180','leaseDay20261130':'[180,2808]'}
+        with self.assertRaises(ValueError):reserve(C,tags,12,self.now)
+    def test_price_drop_does_not_refund_reserved_money(self):
+        tags={'budgetMonth':'2026-12','reservedHours':'6','reservedComputeZar':'3200'}
+        with self.assertRaises(ValueError):reserve(C,tags,0.1,self.now)
     def test_lease_cannot_cross_month_boundary(self):
         now=datetime.datetime(2026,12,31,22,tzinfo=datetime.timezone.utc)
         result=reserve(C,{},12,now)

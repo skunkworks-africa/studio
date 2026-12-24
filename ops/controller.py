@@ -73,9 +73,10 @@ def price(region):
 
 
 def set_tags(tags):
-    az('tag', 'update', '--resource-id', SCOPE, '--operation', 'Merge', '--tags', *[f'{k}={v}' for k,v in tags.items()])
+    az('tag', 'update', '--resource-id', SCOPE, '--operation', 'Replace', '--tags', *[f'{k}={v}' for k,v in tags.items()])
     if vm_state():
-        az('tag', 'update', '--resource-id', VMID, '--operation', 'Merge', '--tags', *[f'{k}={v}' for k,v in tags.items()])
+        lease_tags={k:v for k,v in tags.items() if not k.startswith('leaseDay')}
+        az('tag', 'update', '--resource-id', VMID, '--operation', 'Merge', '--tags', *[f'{k}={v}' for k,v in lease_tags.items()])
 
 
 def budget_alert():
@@ -149,7 +150,7 @@ def provision(region, tags):
        '--ssh-key-values',str(key)+'.pub','--nics','aistudio-gpu-nic',
        '--os-disk-size-gb','256','--storage-sku','StandardSSD_LRS','--assign-identity',RUNTIME,
        '--security-type','Standard','--custom-data',str(init),
-       '--tags',*[f'{k}={v}' for k,v in tags.items()],timeout=1800)
+       '--tags',*[f'{k}={v}' for k,v in tags.items() if not k.startswith('leaseDay')],timeout=1800)
     key.unlink(missing_ok=True)  # No inbound SSH; management uses Azure Run Command.
 
 
@@ -229,6 +230,26 @@ def rollback():
            '--remove-env-vars','VIDEO_GPU_GATEWAY_URL','VIDEO_GPU_VERIFIED',timeout=900)
 
 
+def verify_existing_service(chat=False):
+    headers={'Authorization':'Bearer '+os.environ['VIDEO_GATEWAY_TOKEN'],'X-Video-User':'ci-gpu-preflight'}
+    if chat:
+        headers['Content-Type']='application/json'
+        data=json.dumps({'messages':[{'role':'user','content':'Reply with one short sentence confirming you can help with video prompts.'}]}).encode()
+        path='/chat'
+    else:
+        data=None
+        path='/health'
+    request=urllib.request.Request(C['proxy_origin']+path,data=data,headers=headers)
+    with urllib.request.urlopen(request,timeout=90) as response:
+        value=json.load(response)
+    if chat:
+        if not value.get('content') or value.get('provider') != 'Local Ollama':
+            raise RuntimeError('Production Skunky did not return a local Ollama response')
+    elif value.get('status') != 'ready':
+        raise RuntimeError('Existing production gateway is not ready')
+    return value
+
+
 def main():
     os.environ['VIDEO_GATEWAY_TOKEN'] = os.environ.get('VIDEO_GATEWAY_TOKEN','').strip()
     if az('account','show')['id'] != SUB:
@@ -242,12 +263,7 @@ def main():
         az('acr','show','-n',C['registry'])
         az('identity','show','-g',RG,'-n','aistudio-gpu-runtime')
         pricing = {region: price(region) for region in C['regions']}
-        request = urllib.request.Request(C['proxy_origin']+'/chat',data=json.dumps({'messages':[{'role':'user','content':'Reply with one short sentence confirming you can help with video prompts.'}]}).encode(),headers={
-            'Authorization':'Bearer '+os.environ['VIDEO_GATEWAY_TOKEN'],'X-Video-User':'ci-gpu-preflight','Content-Type':'application/json'})
-        with urllib.request.urlopen(request,timeout=90) as response:
-            chat=json.load(response)
-        if not chat.get('content') or chat.get('provider') != 'Local Ollama':
-            raise RuntimeError('Production Skunky did not return a local Ollama response')
+        chat=verify_existing_service(chat=True)
         print(json.dumps({'preflight':'passed','current_hourly_zar':pricing,'recorded_spend_zar':spend,'skunky_model':chat.get('model')}))
         return
     current = vm_state()
@@ -290,6 +306,8 @@ def main():
             return
         if ledger.get('deploymentFailed') == 'true':
             raise RuntimeError('Previous deployment failed; refusing repeated allocation')
+    # Do not spend GPU runtime while the existing application connection is broken.
+    verify_existing_service()
     budget_alert()
     spend = actual_cost()
     hourly = price(region)

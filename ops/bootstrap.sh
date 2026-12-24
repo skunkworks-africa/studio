@@ -19,7 +19,7 @@ git -C /opt/aistudio/ComfyUI fetch origin 25c0ed2844592eb4cf4a49513dd3822c0d4991
 git -C /opt/aistudio/ComfyUI checkout --detach 25c0ed2844592eb4cf4a49513dd3822c0d4991e5
 python3 -m venv /opt/aistudio/venv
 /opt/aistudio/venv/bin/pip install --upgrade pip
-/opt/aistudio/venv/bin/pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+/opt/aistudio/venv/bin/pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 /opt/aistudio/venv/bin/pip install -r /opt/aistudio/ComfyUI/requirements.txt
 python3 /opt/aistudio/release/ops/download_models.py
 chown -R studio:studio /opt/aistudio /var/lib/aistudio
