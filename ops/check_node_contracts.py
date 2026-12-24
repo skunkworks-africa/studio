@@ -2,6 +2,9 @@ import json
 import time
 import urllib.request
 import sys
+import io
+import av
+import urllib.parse
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'gateway'))
 import wan_gateway as gateway
@@ -39,6 +42,12 @@ for _ in range(30):
     if history.get('status',{}).get('completed'):
         files=[f for output in history.get('outputs',{}).values() for group in ('videos','gifs','images') for f in output.get(group,[])]
         assert any(f.get('filename','').endswith('.mp4') for f in files),history
+        exported=next(f for f in files if f.get('filename','').endswith('.mp4'))
+        with urllib.request.urlopen('http://127.0.0.1:8188/view?'+urllib.parse.urlencode(exported),timeout=20) as response:
+            container=av.open(io.BytesIO(response.read()))
+        stream=container.streams.video[0]
+        assert stream.codec_context.name=='h264' and stream.codec_context.pix_fmt=='yuv420p'
+        assert len(list(container.decode(video=0)))==5
         print('Pinned ComfyUI runtime starts and exports the exact gateway MP4/H.264 graph. No AI model output is claimed by this codec fixture.')
         break
     time.sleep(2)

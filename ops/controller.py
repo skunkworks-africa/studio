@@ -250,6 +250,22 @@ def verify_existing_service(chat=False):
     return value
 
 
+def verify_runtime_ci():
+    command=['gh','run','list','--workflow','runtime-compatibility.yml','--branch','main','--limit','20',
+             '--json','headSha,conclusion,status']
+    runs=json.loads(subprocess.check_output(command,text=True))
+    runtime_files={'ops/bootstrap.sh','ops/models.lock.json','ops/check_node_contracts.py','.github/workflows/runtime-compatibility.yml'}
+    for run in runs:
+        if run['conclusion']!='success':continue
+        if run['headSha']==os.environ['GITHUB_SHA']:return
+        compare=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GH_REPO']+'/compare/'+run['headSha']+'...'+os.environ['GITHUB_SHA']],text=True))
+        if compare.get('status') not in ('ahead','identical'):continue
+        files=compare.get('files',[])
+        if len(files)>=300:continue
+        if not any(f['filename'].startswith('gateway/') or f['filename'] in runtime_files for f in files):return
+    raise RuntimeError('Pinned ComfyUI runtime must pass its GitHub compatibility check before GPU allocation')
+
+
 def main():
     os.environ['VIDEO_GATEWAY_TOKEN'] = os.environ.get('VIDEO_GATEWAY_TOKEN','').strip()
     if az('account','show')['id'] != SUB:
@@ -306,6 +322,12 @@ def main():
             return
         if ledger.get('deploymentFailed') == 'true':
             raise RuntimeError('Previous deployment failed; refusing repeated allocation')
+        # A name suggesting GPU is not enough: inspect the actual SKU globally.
+        for other in az('vm','list'):
+            size=other.get('hardwareProfile',{}).get('vmSize','').lower()
+            if size.startswith(('standard_nc','standard_nd','standard_nv')):
+                raise RuntimeError('An existing GPU-family VM was found; refusing duplicate allocation')
+        verify_runtime_ci()
     # Do not spend GPU runtime while the existing application connection is broken.
     verify_existing_service()
     budget_alert()

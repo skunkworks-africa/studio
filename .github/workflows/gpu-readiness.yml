@@ -39,6 +39,8 @@ jobs:
       - name: Provision, connect and verify when quota is available
         env:
           VIDEO_GATEWAY_TOKEN: ${{ secrets.VIDEO_GATEWAY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           az config set extension.use_dynamic_install=yes_without_prompt
           sudo apt-get update -qq

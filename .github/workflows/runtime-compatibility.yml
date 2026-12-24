@@ -1,5 +1,13 @@
 name: Validate ComfyUI deployment runtime
 on:
+  push:
+    branches: [main]
+    paths:
+      - gateway/**
+      - ops/bootstrap.sh
+      - ops/models.lock.json
+      - ops/check_node_contracts.py
+      - .github/workflows/runtime-compatibility.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +27,7 @@ jobs:
       - name: Verify gateway node contracts without GPU allocation
         run: |
           "$RUNNER_TEMP/comfy-venv/bin/python" "$RUNNER_TEMP/ComfyUI/main.py" --cpu --listen 127.0.0.1 --port 8188 --disable-all-custom-nodes --disable-auto-launch >comfy-runtime.log 2>&1 &
-          python3 ops/check_node_contracts.py
+          "$RUNNER_TEMP/comfy-venv/bin/python" ops/check_node_contracts.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
