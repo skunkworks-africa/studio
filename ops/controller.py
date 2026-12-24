@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -21,10 +22,17 @@ VAULT = 'skw-aistudio-gpu-9f19'
 
 
 def az(*args, timeout=900):
-    result = subprocess.run(['az', *args, '--only-show-errors', '-o', 'json'], capture_output=True, text=True, timeout=timeout)
+    for attempt in range(5):
+        result = subprocess.run(['az', *args, '--only-show-errors', '-o', 'json'], capture_output=True, text=True, timeout=timeout)
+        throttled = '429' in result.stderr or 'TooManyRequests' in result.stderr
+        if result.returncode and throttled and 'Microsoft.CostManagement/query' in ' '.join(args) and attempt < 4:
+            time.sleep(min(60, 15 * 2**attempt))
+            continue
+        break
     if result.returncode:
         # Error output may include secret-valued requests; never publish it wholesale.
-        raise RuntimeError('Azure command failed: ' + ' '.join(args[:3]) + f' (exit {result.returncode})')
+        codes = re.findall(r'\(([A-Za-z0-9._-]{2,80})\)', result.stderr)
+        raise RuntimeError('Azure command failed: ' + ' '.join(args[:3]) + f' (exit {result.returncode}; code {codes[0] if codes else "unclassified"})')
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
