@@ -24,6 +24,20 @@ The proxy is staged for the isolated CI owner first. Four tests submit real jobs
 
 These are live **AiStudio Azure integration-path** tests. They do not automate ChatGPT user sign-in, browser interactions or D1/R2 persistence. No authentication bypass or forged user session is introduced. Generated teapot test media and detailed results are retained in GitHub artifacts for 30 days; they are not a guarantee of artistic quality.
 
+## Wan 2.2 render profiles
+
+Clients can use `capabilities.render_profiles` from the gateway health response to populate a video profile picker. For requests with `resolution`, `duration` and `fps`, send an optional `render_profile` multipart field. Omit the new field to preserve the current default. The legacy `preset` workflow keeps its existing behaviour.
+
+| Profile | CPU denoising steps | CUDA denoising steps | Intended use |
+| --- | ---: | ---: | --- |
+| Fast | 6 | 8 | Review composition and motion before a longer render |
+| Balanced | 8 | 12 | Refine prompts and camera movement |
+| Detail (default) | 10 | 16 | Retain the current sampling depth for final output |
+
+At matching dimensions and frame counts, Fast schedules 40% fewer denoising steps on CPU and 50% fewer on CUDA than Detail. Model loading, decoding and encoding still take time. The profiles keep the current resolution, duration, FPS and device limits. Accepted video requests report the effective profile, seed, dimensions, frame count, FPS, step count and compute device in `render`.
+
+To compare the profiles through a deployed, authenticated gateway on an existing authorised worker, run `python ops/live_tests.py --compare-video-profiles` with the same environment as the normal live tests. This submits three videos with the same seed, prompt and output settings, validates and saves the MP4s, and writes `test-results/video-profile-comparison.json`. Compare motion, temporal consistency and fine detail visually. Timing includes polling and queue overhead, and the first sample may include model warm-up. This comparison is opt-in and is outside the standard validation run.
+
 ## Status and recovery
 
 The workflow publishes status in issue #2 and its run summary. `waiting_for_quota` is not deployment success. A verified release records `deploymentVerified=true` and its commit on Azure tags. If setup fails, an operator must investigate private Azure Run Command logs and fix the release before clearing `deploymentFailed`; do not blindly reset the cost ledger. The desktop heartbeat is paused.
