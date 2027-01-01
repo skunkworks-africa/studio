@@ -15,6 +15,12 @@ DB=Path(os.environ.get("VIDEO_JOB_DB","video-jobs.sqlite3"))
 OUTPUT_DIR=Path(os.environ["COMFY_OUTPUT_DIR"]).resolve() if os.environ.get("COMFY_OUTPUT_DIR") else None
 MODELS={"unet":os.environ.get("WAN_UNET","wan2.2_ti2v_5B_fp16.safetensors"),"clip":os.environ.get("WAN_CLIP","umt5_xxl_fp8_e4m3fn_scaled.safetensors"),"vae":os.environ.get("WAN_VAE","wan2.2_vae.safetensors")}
 PROFILES={"draft":(9,6,8,{"landscape":(320,192),"portrait":(192,320),"square":(256,256)}),"balanced":(17,10,8,{"landscape":(384,224),"portrait":(224,384),"square":(320,320)}),"detail":(33,16,12,{"landscape":(512,288),"portrait":(288,512),"square":(384,384)})}
+DEFAULT_RENDER_PROFILE = "detail"
+RENDER_PROFILE_STEPS = {
+    "fast": {"cpu": 6, "cuda": 8},
+    "balanced": {"cpu": 8, "cuda": 12},
+    "detail": {"cpu": 10, "cuda": 16},
+}
 RESOLUTIONS=(500,1000,2000);DURATIONS=(3,15,30,60);FPS_CHOICES=(4,8,12,16,24)
 LOCK=threading.Lock()
 CLASSES=["UNETLoader","CLIPLoader","VAELoader","CLIPTextEncode","ModelSamplingSD3","KSampler","Wan22ImageToVideoLatent","VAEDecode","LoadImage","CreateVideo","SaveVideo"]
@@ -40,16 +46,18 @@ def safe_size(resolution,aspect):
     return {"square":(edge,edge),"landscape":(edge,(edge*9//16)//32*32),"portrait":((edge*9//16)//32*32,edge)}[aspect]
 def safe_frames(duration,fps):
     requested=max(1,round(duration*fps));return max(5,((requested-1+3)//4)*4+1)
-def settings_for(device,resolution,duration,fps,aspect):
+def settings_for(device,resolution,duration,fps,aspect,render_profile=DEFAULT_RENDER_PROFILE):
     if resolution not in RESOLUTIONS or duration not in DURATIONS or fps not in FPS_CHOICES or aspect not in {"landscape","portrait","square"}:raise ValueError("Unsupported render settings")
     if device=="cpu" and (resolution!=500 or duration!=3 or fps not in (4,12)):raise ValueError("This option requires the GPU video engine")
     if os.environ.get("STUDIO_T4_LIMITED")=="true" and (resolution!=500 or duration!=3 or fps not in (4,12)):raise ValueError("This preset has not been validated on the 16 GB T4 worker")
-    width,height=safe_size(resolution,aspect);frames=safe_frames(duration,fps);steps=10 if device=="cpu" else 16
+    if render_profile not in RENDER_PROFILE_STEPS:raise ValueError("Unsupported video render profile")
+    width,height=safe_size(resolution,aspect);frames=safe_frames(duration,fps)
+    steps=RENDER_PROFILE_STEPS[render_profile][device]
     return width,height,frames,steps
-def workflow(prompt,negative,image,preset="draft",aspect="square",seed=0,resolution=None,duration=None,fps=None,device="cpu"):
+def workflow(prompt,negative,image,preset="draft",aspect="square",seed=0,resolution=None,duration=None,fps=None,device="cpu",render_profile=DEFAULT_RENDER_PROFILE):
     if resolution is None:
         frames,steps,fps,sizes=PROFILES[preset];width,height=sizes[aspect]
-    else:width,height,frames,steps=settings_for(device,resolution,duration,fps,aspect)
+    else:width,height,frames,steps=settings_for(device,resolution,duration,fps,aspect,render_profile)
     def n(kind,**inputs):return {"class_type":kind,"inputs":inputs}
     return {"37":n("UNETLoader",unet_name=MODELS["unet"],weight_dtype="default"),
     "38":n("CLIPLoader",clip_name=MODELS["clip"],type="wan",device="default" if device!="cpu" and os.environ.get("STUDIO_T4_LIMITED")!="true" else "cpu"),
@@ -81,7 +89,8 @@ def capabilities(device):
     gpu=device!="cpu" and os.environ.get("STUDIO_T4_LIMITED")!="true"
     return {"resolutions":[{"value":v,"available":gpu or v==500,"requires":None if gpu or v==500 else "gpu"} for v in RESOLUTIONS],
       "durations":[{"value":v,"available":gpu or v==3,"requires":None if gpu or v==3 else "gpu"} for v in DURATIONS],
-      "fps":[{"value":v,"available":gpu or v in (4,12),"requires":None if gpu or v in (4,12) else "gpu"} for v in FPS_CHOICES],"aspects":["landscape","portrait","square"]}
+      "fps":[{"value":v,"available":gpu or v in (4,12),"requires":None if gpu or v in (4,12) else "gpu"} for v in FPS_CHOICES],"aspects":["landscape","portrait","square"],
+      "render_profiles":[{"value":name,"steps":steps[device],"default":name==DEFAULT_RENDER_PROFILE} for name,steps in RENDER_PROFILE_STEPS.items()]}
 def health():
     if os.environ.get("STUDIO_T4_LIMITED")=="true":
         try:
@@ -236,10 +245,13 @@ class Handler(BaseHTTPRequestHandler):
             for part in msg.iter_parts():
                 name=part.get_param("name",header="content-disposition");data=part.get_payload(decode=True)
                 if name=="image":image=data;mime=part.get_content_type()
-                elif name in {"mode","prompt","negative","preset","aspect","seed","resolution","duration","fps"}:fields[name]=data.decode("utf-8")
+                elif name in {"mode","prompt","negative","preset","aspect","seed","resolution","duration","fps","render_profile"}:fields[name]=data.decode("utf-8")
             prompt=fields.get("prompt","").strip();negative=fields.get("negative","");preset=fields.get("preset");aspect=fields.get("aspect")
             modern=all(fields.get(k) for k in ("resolution","duration","fps"))
             mode=fields.get("mode","Image to video")
+            render_profile=fields.get("render_profile",DEFAULT_RENDER_PROFILE)
+            if "render_profile" in fields and (not modern or not mode.endswith("video") or render_profile not in RENDER_PROFILE_STEPS):
+                return self.reply(400,{"message":"Choose a supported render profile with resolution, duration and FPS for video."})
             needs_image=mode.startswith("Image")
             if needs_image!=bool(image) or (image and not valid_image(image,mime)) or not 0<len(prompt)<=1500 or len(negative)>1000 or aspect not in {"landscape","portrait","square"} or (not modern and preset not in PROFILES):return self.reply(400,{"message":"Invalid input."})
             seed=int(fields["seed"]) if fields.get("seed") else secrets.randbelow(2**32)
@@ -250,19 +262,26 @@ class Handler(BaseHTTPRequestHandler):
                 if h["queue"]!=0:return self.reply(409,{"message":"CPU engine is busy. Wait for the active render."})
                 resolution=int(fields["resolution"]) if modern else None;duration=int(fields["duration"]) if modern else None;fps=int(fields["fps"]) if modern else None
                 if mode not in h["modes"]:return self.reply(400,{"message":"Unsupported workflow."})
-                if modern:settings_for(h["device"],resolution,duration,fps,aspect)
+                if modern:settings_for(h["device"],resolution,duration,fps,aspect,render_profile)
                 uploaded=upload(image,mime) if image else None
+                submission={"status":"queued","elapsed_seconds":0}
                 if mode.endswith("image"):
                     graph=image_workflow(prompt,negative,uploaded,aspect,seed,resolution or 500)
                 else:
-                    graph=workflow(prompt,negative,uploaded,preset,aspect,seed,resolution,duration,fps,h["device"])
+                    graph=workflow(prompt,negative,uploaded,preset,aspect,seed,resolution,duration,fps,h["device"],render_profile)
                     if not uploaded:
                         del graph["56"]
                         del graph["55"]["inputs"]["start_image"]
+                    if modern:
+                        latent=graph["55"]["inputs"]
+                        sampler=graph["3"]["inputs"]
+                        submission["render"]={"profile":render_profile,"device":h["device"],"seed":seed,
+                            "width":latent["width"],"height":latent["height"],"frames":latent["length"],
+                            "fps":fps,"steps":sampler["steps"]}
                 p=cj("/prompt",{"prompt":graph,"client_id":uuid.uuid4().hex})
                 id=str(uuid.UUID(p["prompt_id"]))
                 with db() as c:c.execute("INSERT INTO jobs VALUES(?,?,?)",(id,owner,time.time()))
-                self.reply(202,{"id":id,"status":"queued","elapsed_seconds":0})
+                self.reply(202,{"id":id,**submission})
         except urllib.error.HTTPError:self.reply(502,{"message":"ComfyUI rejected the workflow. Verify node names and model compatibility."})
         except (urllib.error.URLError,TimeoutError,OSError,KeyError):self.reply(503,{"message":"Model engine unavailable."})
         except (ValueError,UnicodeError):self.reply(400,{"message":"Invalid render request."})

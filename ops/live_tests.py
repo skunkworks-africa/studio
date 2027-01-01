@@ -1,4 +1,5 @@
 """Exercise the authenticated production proxy, never a mocked model endpoint."""
+import argparse
 import hashlib
 import math
 import collections
@@ -34,11 +35,13 @@ def api(path, data=None):
                               'application/json' if data is not None else None)[0])
 
 
-def submit(mode, image=None):
+def submit(mode, image=None, render_profile=None):
     boundary = uuid.uuid4().hex
     fields = {'mode': mode, 'prompt': 'A blue ceramic teapot on a wooden table, gentle steam rising, steady camera, daylight.',
               'negative': 'text, watermark, blurry, distorted', 'aspect': 'square',
               'resolution': '500', 'duration': '3', 'fps': '12', 'seed': '271828'}
+    if render_profile:
+        fields['render_profile'] = render_profile
     body = bytearray()
     for key, value in fields.items():
         body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
@@ -48,7 +51,18 @@ def submit(mode, image=None):
         body.extend(b'\r\n')
     body.extend(f'--{boundary}--\r\n'.encode())
     result = json.loads(request('/jobs', bytes(body), 'multipart/form-data; boundary=' + boundary)[0])
-    return result['id']
+    return result
+
+
+def wait_for_render(job, started):
+    while time.monotonic() - started < 3600:
+        state = api('/jobs/' + job)
+        if state['status'] == 'completed':
+            return
+        if state['status'] in ('failed', 'unknown', 'stopped', 'paused'):
+            raise RuntimeError(f'Render {job}: {state["status"]}')
+        time.sleep(15)
+    raise TimeoutError(job)
 
 
 def validate(path, video):
@@ -85,16 +99,8 @@ def main():
         image = None
         for mode in ('Text to image', 'Image to image', 'Text to video', 'Image to video'):
             started = time.monotonic()
-            job = submit(mode, image if mode.startswith('Image') else None)
-            while time.monotonic() - started < 3600:
-                state = api('/jobs/' + job)
-                if state['status'] == 'completed':
-                    break
-                if state['status'] in ('failed', 'unknown'):
-                    raise RuntimeError(f'{mode} failed: {state["status"]}')
-                time.sleep(15)
-            else:
-                raise TimeoutError(mode)
+            job = submit(mode, image if mode.startswith('Image') else None)['id']
+            wait_for_render(job, started)
             video = mode.endswith('video')
             data, content_type = request('/jobs/' + job + ('/video' if video else '/image'))
             assert content_type.startswith('video/mp4' if video else 'image/png')
@@ -116,5 +122,41 @@ def main():
         (OUT / 'live-results.json').write_text(json.dumps(result, indent=2))
 
 
+def compare_video_profiles():
+    health = api('/health')
+    profiles = health.get('capabilities', {}).get('render_profiles', [])
+    required = ('fast', 'balanced', 'detail')
+    available = {profile['value']: profile['steps'] for profile in profiles}
+    if health.get('status') != 'ready' or health.get('queue') != 0 or not all(p in available for p in required):
+        raise RuntimeError('An idle gateway with render-profile support is required.')
+    result = {'device': health['device'], 'poll_interval_seconds': 15, 'renders': []}
+    try:
+        for profile in required:
+            started = time.monotonic()
+            submission = submit('Text to video', render_profile=profile)
+            render = submission['render']
+            if (render['profile'], render['device'], render['steps']) != (profile, health['device'], available[profile]):
+                raise RuntimeError('Render profile or compute device changed during the comparison.')
+            job = submission['id']
+            wait_for_render(job, started)
+            elapsed = round(time.monotonic() - started, 2)
+            data, content_type = request('/jobs/' + job + '/video')
+            if not content_type.startswith('video/mp4'):
+                raise RuntimeError('Expected MP4 output.')
+            path = OUT / f'profile-{profile}.mp4'
+            path.write_bytes(data)
+            probe = validate(path, True)
+            result['renders'].append({'profile': profile, 'job': job, 'wall_seconds': elapsed,
+                                      'render': render, 'output': path.name, 'probe': probe})
+    finally:
+        (OUT / 'video-profile-comparison.json').write_text(json.dumps(result, indent=2))
+
+
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compare-video-profiles', action='store_true',
+                        help='Run three real fixed-seed jobs on the currently available worker.')
+    if parser.parse_args().compare_video_profiles:
+        compare_video_profiles()
+    else:
+        main()
